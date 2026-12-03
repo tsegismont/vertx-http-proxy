@@ -273,7 +273,7 @@ public class ProxiedRequest implements ProxyRequest {
     }
     Promise<Void> completion = context.promise();
     ContentEncoder encoder = ((HttpClientRequestInternal) request).contentEncoder();
-    ContentRelay relay = new ContentRelay(encoder, null, completion);
+    ContentRelay relay = new ContentRelay(encoder, this::forwardTrailers, completion);
     try {
       ((HttpServerRequestInternal) proxiedRequest).contentDecoder(relay);
     } catch (IllegalStateException e) {
@@ -284,6 +284,20 @@ public class ProxiedRequest implements ProxyRequest {
     // The request was paused when the proxy request was created
     proxiedRequest.resume();
     return true;
+  }
+
+  /**
+   * Forwards the trailers of the incoming request, which only exist once its content ended.
+   *
+   * <p>Like the response direction, they are only forwarded when the body itself is forwarded: trailers describe
+   * the content that was sent, so they do not belong to a body somebody else produced. HTTP/1 can only carry them
+   * on a chunked request.
+   */
+  private void forwardTrailers() {
+    MultiMap trailers = proxiedRequest.trailers();
+    if (!trailers.isEmpty() && (HttpUtils.isNotHttp1x(proxiedRequest) || request.isChunked())) {
+      request.trailers().addAll(trailers);
+    }
   }
 
   private void addForwardedHeaders(HttpClientRequest request) {

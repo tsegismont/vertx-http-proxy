@@ -49,6 +49,47 @@ public class ProxyTrailersTest extends TestBase {
     testTrailers(ctx, interceptor);
   }
 
+  @Test
+  public void testRequestTrailersForwarding(VertxTestContext ctx) {
+    testRequestTrailers(ctx, null);
+  }
+
+  @Test
+  public void testRequestTrailersNotForwardedWhenBodyIsTransformed(VertxTestContext ctx) {
+    testRequestTrailers(ctx, ProxyInterceptor.builder()
+      .transformingRequestBody(BodyTransformers.text(String::toUpperCase, "UTF-8"))
+      .build());
+  }
+
+  private void testRequestTrailers(VertxTestContext ctx, ProxyInterceptor interceptor) {
+    SocketAddress backend = startHttpBackend(8081, req -> req.body().onSuccess(body -> {
+      if (interceptor == null) {
+        assertEquals("trailer-value", req.trailers().get("X-Custom-Trailer"));
+        assertEquals("another-value", req.trailers().get("X-Another-Trailer"));
+      } else {
+        assertNull(req.trailers().get("X-Custom-Trailer"));
+        assertNull(req.trailers().get("X-Another-Trailer"));
+      }
+      req.response().end();
+    }));
+    startProxy(proxy -> {
+      proxy.origin(backend);
+      if (interceptor != null) {
+        proxy.addInterceptor(interceptor);
+      }
+    });
+    client = vertx.createHttpClient();
+    client.request(HttpMethod.POST, 8080, "localhost", "/")
+      .compose(req -> {
+        req.setChunked(true).putHeader("content-type", "text/plain").write("request body");
+        req.trailers()
+          .add("X-Custom-Trailer", "trailer-value")
+          .add("X-Another-Trailer", "another-value");
+        return req.end().compose(v -> req.response()).compose(HttpClientResponse::body);
+      })
+      .onComplete(ctx.succeedingThenComplete());
+  }
+
   private void testTrailers(VertxTestContext ctx, ProxyInterceptor interceptor) {
     SocketAddress backend = startHttpBackend(8081, req -> {
       req.response()
