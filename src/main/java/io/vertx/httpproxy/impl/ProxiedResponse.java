@@ -13,11 +13,15 @@ package io.vertx.httpproxy.impl;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
+import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClientResponse;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.http.HttpVersion;
+import io.vertx.core.internal.http.ContentEncoder;
+import io.vertx.core.internal.http.HttpClientResponseInternal;
+import io.vertx.core.internal.http.HttpServerResponseInternal;
 import io.vertx.core.streams.Pipe;
 import io.vertx.core.streams.ReadStream;
 import io.vertx.httpproxy.Body;
@@ -271,26 +275,62 @@ class ProxiedResponse implements ProxyResponse {
   }
 
   private Future<Void> sendResponse(ReadStream<Buffer> body) {
-    Pipe<Buffer> pipe = body.pipe();
-    pipe.endOnSuccess(false);
-    pipe.endOnFailure(false);
-    return pipe
-      .to(proxiedResponse)
-      .compose(v -> {
-        // Only forward trailers if using the original backend response stream
-        if (body.equals(response)) {
-          MultiMap trailers = response.trailers();
-          if (!trailers.isEmpty() && (HttpUtils.isNotHttp1x(request.proxiedRequest()) || proxiedResponse.isChunked())) {
-            proxiedResponse.trailers().addAll(trailers);
-          }
-        }
-        return proxiedResponse.end();
-      })
-      .andThen(ar -> {
-        if (ar.failed()) {
-          request.request.reset();
-          proxiedResponse.reset();
-        }
-      });
+    Future<Void> sent = relayBody(body);
+    if (sent == null) {
+      Pipe<Buffer> pipe = body.pipe();
+      pipe.endOnSuccess(false);
+      pipe.endOnFailure(false);
+      sent = pipe
+        .to(proxiedResponse)
+        .compose(v -> {
+          forwardTrailers(body);
+          return proxiedResponse.end();
+        });
+    }
+    return sent.andThen(ar -> {
+      if (ar.failed()) {
+        request.request.reset();
+        proxiedResponse.reset();
+      }
+    });
+  }
+
+  /**
+   * Sends the body to the client without copying it.
+   *
+   * <p>Only possible while the body is still the content of the backend response. An interceptor that replaced it
+   * gives a stream of its own buffers instead, which the relay has no right to pass on.
+   *
+   * @param body the body stream
+   * @return the result of the transfer, or {@code null} to use the copying path instead
+   */
+  private Future<Void> relayBody(ReadStream<Buffer> body) {
+    if (body != response
+      || !(response instanceof HttpClientResponseInternal)
+      || !(proxiedResponse instanceof HttpServerResponseInternal)) {
+      return null;
+    }
+    Promise<Void> completion = request.context.promise();
+    ContentEncoder encoder = ((HttpServerResponseInternal) proxiedResponse).contentEncoder();
+    ContentRelay relay = new ContentRelay(encoder, () -> forwardTrailers(body), completion);
+    try {
+      ((HttpClientResponseInternal) response).contentDecoder(relay);
+    } catch (IllegalStateException e) {
+      // Something started to read the content already
+      return null;
+    }
+    // The response was paused when it was received
+    response.resume();
+    return completion.future();
+  }
+
+  private void forwardTrailers(ReadStream<Buffer> body) {
+    // Only forward trailers if using the original backend response stream
+    if (body.equals(response)) {
+      MultiMap trailers = response.trailers();
+      if (!trailers.isEmpty() && (HttpUtils.isNotHttp1x(request.proxiedRequest()) || proxiedResponse.isChunked())) {
+        proxiedResponse.trailers().addAll(trailers);
+      }
+    }
   }
 }
