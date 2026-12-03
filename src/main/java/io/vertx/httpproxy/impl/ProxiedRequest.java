@@ -12,13 +12,17 @@ package io.vertx.httpproxy.impl;
 
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
+import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.*;
 import io.vertx.core.internal.ContextInternal;
+import io.vertx.core.internal.http.ContentEncoder;
+import io.vertx.core.internal.http.HttpClientRequestInternal;
 import io.vertx.core.internal.http.HttpServerRequestInternal;
 import io.vertx.core.net.HostAndPort;
 import io.vertx.core.net.SocketAddress;
 import io.vertx.core.streams.Pipe;
+import io.vertx.core.streams.ReadStream;
 import io.vertx.httpproxy.Body;
 import io.vertx.httpproxy.ForwardedHeadersOptions;
 import io.vertx.httpproxy.ProxyRequest;
@@ -233,20 +237,53 @@ public class ProxiedRequest implements ProxyRequest {
         request.setChunked(isChunked);
       }
 
-      Pipe<Buffer> pipe = body.stream().pipe();
-      pipe.endOnComplete(true);
-      pipe.endOnFailure(false);
-      pipe.to(request).onComplete(ar -> {
-        if (ar.failed()) {
-          request.reset();
-        }
-      });
+      ReadStream<Buffer> stream = body.stream();
+      if (!relayBody(stream)) {
+        Pipe<Buffer> pipe = stream.pipe();
+        pipe.endOnComplete(true);
+        pipe.endOnFailure(false);
+        pipe.to(request).onComplete(ar -> {
+          if (ar.failed()) {
+            request.reset();
+          }
+        });
+      }
     }
 
     return request.response().map(r -> {
       r.pause(); // Pause it
       return new ProxiedResponse(this, proxiedRequest.response(), r);
     });
+  }
+
+  /**
+   * Sends the body to the backend without copying it.
+   *
+   * <p>Only possible while the body is still the content of the incoming request. An interceptor that replaced it
+   * gives a stream of its own buffers instead, which the relay has no right to pass on.
+   *
+   * @param stream the body stream
+   * @return {@code true} when the relay is in place, {@code false} to use the copying path instead
+   */
+  private boolean relayBody(ReadStream<Buffer> stream) {
+    if (stream != proxiedRequest
+      || !(proxiedRequest instanceof HttpServerRequestInternal)
+      || !(request instanceof HttpClientRequestInternal)) {
+      return false;
+    }
+    Promise<Void> completion = context.promise();
+    ContentEncoder encoder = ((HttpClientRequestInternal) request).contentEncoder();
+    ContentRelay relay = new ContentRelay(encoder, null, completion);
+    try {
+      ((HttpServerRequestInternal) proxiedRequest).contentDecoder(relay);
+    } catch (IllegalStateException e) {
+      // Something started to read the content already
+      return false;
+    }
+    completion.future().onFailure(err -> request.reset());
+    // The request was paused when the proxy request was created
+    proxiedRequest.resume();
+    return true;
   }
 
   private void addForwardedHeaders(HttpClientRequest request) {
