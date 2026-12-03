@@ -111,6 +111,9 @@ public class ReverseProxy implements HttpProxy {
   }
 
   private void end(ProxyRequest proxyRequest, int sc) {
+    // Reads and drops the request body, which nobody else does here: the response built below has no backend
+    // response behind it, so its release() reads nothing
+    proxyRequest.release();
     proxyRequest
       .response()
       .release()
@@ -212,7 +215,8 @@ public class ReverseProxy implements HttpProxy {
       // Check validity
       Boolean chunked = HttpUtils.isChunked(response.headers());
       if (chunked == null) {
-        // response.request().release(); // Is it needed ???
+        // The backend response is not forwarded, read it or its chunks leak
+        response.release();
         end(response.request(), 501);
         return Future.succeededFuture(); // should use END future here ???
       }
@@ -283,6 +287,8 @@ public class ReverseProxy implements HttpProxy {
           }
         });
       } else {
+        // The backend refused the upgrade, its response is not forwarded: read it or its chunks leak
+        response().release();
         request().proxiedRequest().resume();
         end(request(), proxiedResponse.statusCode());
       }

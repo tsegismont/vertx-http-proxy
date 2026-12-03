@@ -222,8 +222,13 @@ class ProxiedResponse implements ProxyResponse {
     });
 
     if (body == null) {
-      if (response != null && response.headers().contains(CONTENT_LENGTH)) {
-        proxiedResponse.putHeader(CONTENT_LENGTH, "0");
+      if (response != null) {
+        if (response.headers().contains(CONTENT_LENGTH)) {
+          proxiedResponse.putHeader(CONTENT_LENGTH, "0");
+        }
+        // The body is not forwarded but must still be read: the backend response is paused and its chunks are
+        // reference counted, so they leak if nobody reads them
+        response.resume();
       }
       return proxiedResponse.end();
     } else {

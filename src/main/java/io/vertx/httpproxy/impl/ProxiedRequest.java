@@ -27,7 +27,7 @@ import io.vertx.httpproxy.ProxyResponse;
 import java.util.Map;
 import java.util.Objects;
 
-import static io.vertx.core.http.HttpHeaders.*;
+import static io.vertx.core.http.HttpHeaders.CONTENT_LENGTH;
 
 public class ProxiedRequest implements ProxyRequest {
 
@@ -217,6 +217,9 @@ public class ProxiedRequest implements ProxyRequest {
       if (proxiedRequest.headers().contains(CONTENT_LENGTH)) {
         request.putHeader(CONTENT_LENGTH, "0");
       }
+      // The body is not forwarded but must still be read: the request is paused and its chunks are reference
+      // counted, so they leak if nobody reads them
+      proxiedRequest.resume();
       request.end();
     } else {
       long len = body.length();
