@@ -171,7 +171,9 @@ public class ProxiedRequest implements ProxyRequest {
   @Override
   public ProxyRequest release() {
     if (body != null) {
-      body.stream().resume();
+      // The incoming request, not body.stream(): an interceptor may have replaced the body, and the request is
+      // the one holding chunks that nobody read
+      proxiedRequest.resume();
       headers.clear();
       body = null;
     }
