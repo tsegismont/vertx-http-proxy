@@ -36,6 +36,16 @@
 
   <properties>
     <fatjar.dir>${project.build.directory}</fatjar.dir>
+    <!--
+      Netty leak detection, off by default in the parent. The proxy moves reference counted buffers between the HTTP
+      streams, so the suite turns it on.
+
+      SIMPLE samples allocations and keeps no stack trace: cheap enough for every build and enough to see a leak
+      that repeats, but it misses a leak that happens once and cannot tell where the buffer comes from. Re-run with
+      -Dvertx.surefire.netty.leakDetection.level=PARANOID to get that. Classes written to catch one leak use
+      @ParanoidLeakDetection instead.
+    -->
+    <vertx.surefire.netty.leakDetection.level>SIMPLE</vertx.surefire.netty.leakDetection.level>
   </properties>
 
   <dependencyManagement>
@@ -127,6 +137,19 @@
       </plugins>
     </pluginManagement>
     <plugins>
+      <plugin>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <systemPropertyVariables>
+            <!--
+              Netty loads this class by name when it creates a leak detector. This is the only hook that runs before
+              the allocator initializes its own detector. See io.vertx.tests.leak.
+            -->
+            <io.netty.customResourceLeakDetector>io.vertx.tests.leak.FailingResourceLeakDetector
+            </io.netty.customResourceLeakDetector>
+          </systemPropertyVariables>
+        </configuration>
+      </plugin>
       <plugin>
         <artifactId>maven-assembly-plugin</artifactId>
         <executions>

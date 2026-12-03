@@ -9,4 +9,5 @@ open module io.vertx.tests {
   requires com.github.dockerjava.api;
   requires org.apache.commons.lang3;
   requires io.netty.common;
+  requires io.netty.buffer;
 }

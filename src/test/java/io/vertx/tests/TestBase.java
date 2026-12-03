@@ -12,8 +12,8 @@ package io.vertx.tests;
 
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
-import io.vertx.core.Vertx;
 import io.vertx.core.VerticleBase;
+import io.vertx.core.Vertx;
 import io.vertx.core.http.*;
 import io.vertx.core.net.NetServer;
 import io.vertx.core.net.NetSocket;
@@ -21,7 +21,9 @@ import io.vertx.core.net.SocketAddress;
 import io.vertx.httpproxy.HttpProxy;
 import io.vertx.httpproxy.ProxyOptions;
 import io.vertx.junit5.VertxTest;
+import io.vertx.tests.leak.LeakDetectionExtension;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.io.Closeable;
 import java.util.function.Consumer;
@@ -32,9 +34,12 @@ import java.util.function.UnaryOperator;
  * backend. The {@code Vertx} instance is created, instrumented and closed by {@code VertxExtension}, so an assertion
  * error thrown in one of its handlers fails the test instead of being swallowed.
  *
+ * <p>Subclasses are checked for buffer leaks by {@link LeakDetectionExtension}.
+ *
  * @author <a href="mailto:julien@julienviet.com">Julien Viet</a>
  */
 @VertxTest
+@ExtendWith(LeakDetectionExtension.class)
 public abstract class TestBase {
 
   protected ProxyOptions proxyOptions;
